@@ -69,6 +69,11 @@ struct ProcessingState {
   //log polar
   bool log_polar{false};
 
+  //perspective transform
+  bool perspective_transform{false};
+  cv::Mat transformCoords = cv::Mat::zeros(2, 4, CV_32S);
+  int clickNumber{0};
+
   //harris corner
   int corner_count{0};
   double threshold{0.0};
@@ -147,6 +152,11 @@ cv::Mat processFrame(const cv::Mat& frame,
   //log polar
   if (state.log_polar) {
     processed_frame = photo_booth::logPolarTransform(processed_frame);
+  }
+
+  //perspective transform
+  if (state.perspective_transform) {
+    processed_frame = photo_booth::perspectiveTransform(processed_frame, state.transformCoords);
   }
 
   //harris corner
@@ -229,6 +239,26 @@ void resetProcessingState(ProcessingState& state) {
                "OFF\n";
 }
 
+//my additions - perspective transform
+void reset(ProcessingState& state) {
+  state.transformCoords = cv::Mat::zeros(2, 4, CV_32S);
+  state.clickNumber = 0;
+}
+
+void mouseCallback(int event, int x, int y, int flags, void* userdata) {
+  auto& state = *static_cast<ProcessingState*>(userdata);
+  if (event == cv::EVENT_LBUTTONDOWN) {
+    if (state.clickNumber < 4) {
+        state.transformCoords.at<int>(0, state.clickNumber) = x;
+        state.transformCoords.at<int>(1, state.clickNumber) = y;
+        state.clickNumber++;
+    }
+    else if (state.clickNumber == 4) {
+      state.perspective_transform = true;
+    }
+  }
+}
+
 void printControls() {
   std::cout << "\nPhoto Booth controls:\n"
             << "\n"
@@ -268,6 +298,9 @@ void printControls() {
 	    //log polar
 	    << "    l      Toggle log polar transform\n"
 
+	    //perspective transform
+            << "    k      Toggle perspective transform\n"
+
 	    //harris corner
 	    << "    b      Toggle harris corner detection\n"
 
@@ -283,7 +316,7 @@ void printControls() {
             << '\n';
 }
 
-bool handleKey(const int key, ProcessingState& state) {
+bool handleKey(const int key, ProcessingState& state, const photo_booth::PreviewConfig& config) {
   switch (key) {
     //
     // Application controls.
@@ -536,6 +569,22 @@ bool handleKey(const int key, ProcessingState& state) {
       std::cout << "Log Polar Transform: "
 		<< (state.log_polar ? "ON" : "OFF") << '\n';
 
+      break;
+
+    //perspective transform
+    case 'k':
+    case 'K':
+      if (state.perspective_transform) {
+        state.perspective_transform = false;
+        cv::setMouseCallback(config.window_name, nullptr, nullptr);
+      }
+      else {
+        if (state.clickNumber == 4) {
+          reset(state);
+        }
+        cv::namedWindow(config.window_name);
+        cv::setMouseCallback(config.window_name, mouseCallback, &state);
+      }
       break;
 
     //harris corner
@@ -809,7 +858,7 @@ int main(int argc, char* argv[]) {
       //
       const int key = cv::waitKey(1);
 
-      if (!handleKey(key, processing_state)) {
+      if (!handleKey(key, processing_state, config.preview)) {
         break;
       }
 
