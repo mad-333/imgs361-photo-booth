@@ -83,6 +83,11 @@ struct ProcessingState {
   int threshFAST{0};
   bool fast_corner{false};
 
+  //data embedding
+  double alpha{0.0};
+  bool data_embedding{false};
+  cv::Mat watermark;
+  cv::Size watermarkSize;
 };
 
 cv::Mat processFrame(const cv::Mat& frame,
@@ -167,6 +172,12 @@ cv::Mat processFrame(const cv::Mat& frame,
   //fast corner
   if (state.fast_corner) {
     processed_frame = photo_booth::FASTCorner(processed_frame, state.threshFAST);
+  }
+
+  //data embedding
+  if (state.data_embedding) {
+    processed_frame = photo_booth::dataEmbedding(processed_frame, state.watermark, state.alpha);
+    cv::imshow("Watermark", photo_booth::dataExtraction(processed_frame, state.watermarkSize));
   }
 
   return processed_frame;
@@ -306,6 +317,9 @@ void printControls() {
 
 	    //fast corner
 	    << "    d	   Toggle FAST corner detection\n"
+
+            //data embedding
+	    << "    w      Toggle data embedding\n"
 
             << "\n"
             << "  Application\n"
@@ -606,23 +620,23 @@ bool handleKey(const int key, ProcessingState& state, const photo_booth::Preview
       }
       else if (state.corner_count == 1) {
 	state.corner_count++;
-        state.threshold = 0.02;
-        std::cout << "Corner Threshold: 2%\n";
+        state.threshold = 0.05;
+        std::cout << "Corner Threshold: 5%\n";
       }
       else if (state.corner_count == 2) {
 	state.corner_count++;
-        state.threshold = 0.03;
-        std::cout << "Corner Threshold: 3%\n";
+        state.threshold = 0.1;
+        std::cout << "Corner Threshold: 10%\n";
       }
       else if (state.corner_count == 3) {
 	state.corner_count++;
-        state.threshold = 0.04;
-        std::cout << "Corner Threshold: 4%\n";
+        state.threshold = 0.15;
+        std::cout << "Corner Threshold: 15%\n";
       }
       else if (state.corner_count == 4) {
 	state.corner_count++;
-        state.threshold = 0.05;
-        std::cout << "Corner Threshold: 5%\n";
+        state.threshold = 0.2;
+        std::cout << "Corner Threshold: 20%\n";
       }
       break;
 
@@ -662,6 +676,37 @@ bool handleKey(const int key, ProcessingState& state, const photo_booth::Preview
         state.corner_count++;
         state.threshFAST = 50;
         std::cout << "Corner Threshold: 50\n";
+      }
+      break;
+
+    //data embedding
+    case 'w':
+    case 'W':
+      state.watermark = cv::imread("/home/mea5270/src/cpp/imgs361-photo-booth/media/stills/new_RIT_logo1_RGB_0.png", cv::IMREAD_UNCHANGED);
+      state.watermarkSize = state.watermark.size();
+      if (state.alpha == 50.0) {
+	state.data_embedding = false;
+	state.alpha = 0.0;
+	std::cout << "Data Embedding: "
+		  << (state.data_embedding ? "ON" : "OFF") << '\n';
+      }
+      else if (state.alpha == 0.0) {
+	state.data_embedding = true;
+	state.alpha = 10.0;
+	std::cout << "Data Embedding: "
+		  << (state.data_embedding ? "ON" : "OFF") << '\n';
+      }
+      else if (state.alpha == 10.0) {
+	state.alpha = 20.0;
+      }
+      else if (state.alpha == 20.0) {
+        state.alpha = 30.0;
+      }
+      else if (state.alpha == 30.0) {
+        state.alpha = 40.0;
+      }
+      else if (state.alpha == 40.0) {
+        state.alpha = 50.0;
       }
       break;
 

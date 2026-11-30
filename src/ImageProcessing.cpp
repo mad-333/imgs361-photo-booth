@@ -346,9 +346,20 @@ cv::Mat affineTransform(const cv::Mat& image, const double angle, const double s
   double cos = std::cos(radian);
   double sin = std::sin(radian);
 
+  double cx = image.cols / 2.0;
+  double cy = image.rows / 2.0;
+
+  double a = scaleX * cos;
+  double b = -scaleY * sin;
+  double c = scaleX * sin;
+  double d = scaleY * cos;
+
+  double tx = cx - (a*cx + b*cy) + translateX;
+  double ty = cy - (c*cx + d*cy) + translateY;
+
   cv::Mat matrix = (cv::Mat_<double>(2, 3) <<
-    scaleX*cos, -scaleY*sin, translateX,
-    scaleX*sin, scaleY*cos, translateY
+    a, b, tx,
+    c, d, ty
     );
 
   cv::Mat output = image.clone();
@@ -613,6 +624,124 @@ cv::Mat FASTCorner(const cv::Mat& image, const int threshold) {
     cv::circle(output, pt, 5, cv::Scalar(0, 255, 0), cv::FILLED); 
   }
   return output;
+}
+
+//data embedding
+cv::Mat dataEmbedding(const cv::Mat& image, const cv::Mat& watermarkIcon, const double alpha) {  
+  cv::Mat grayWatermark; 
+  cv::cvtColor(watermarkIcon, grayWatermark, cv::COLOR_BGRA2GRAY); 
+  grayWatermark.convertTo(grayWatermark, CV_32F, 1.0/ 255.0); 
+ 
+  cv::Mat tiledWatermark = cv::Mat::zeros(image.size(), CV_32F); 
+  for (int y = 0; y < image.rows; y += grayWatermark.rows) { 
+    for (int x = 0; x < image.cols; x += grayWatermark.cols) { 
+      int copyWidth = std::min(grayWatermark.cols, image.cols - x); 
+      int copyHeight = std::min(grayWatermark.rows, image.rows - y); 
+      cv::Rect srcRoi(0, 0, copyWidth, copyHeight); 
+      cv::Rect dstRoi(x, y, copyWidth, copyHeight); 
+      grayWatermark(srcRoi).copyTo(tiledWatermark(dstRoi)); 
+    } 
+  } 
+
+  tiledWatermark -= cv::mean(tiledWatermark)[0];
+ 
+  cv::RNG rng(42);
+  cv::Mat randomCarrier(image.size(), CV_32F); 
+  rng.fill(randomCarrier, cv::RNG::UNIFORM, -CV_PI, CV_PI);   
+
+  cv::Mat mPlanes[] = {tiledWatermark, cv::Mat::zeros(tiledWatermark.size(), CV_32F)}; 
+  cv::Mat complexM; cv::merge(mPlanes, 2, complexM); 
+  cv::Mat cPlanes[] = {randomCarrier, cv::Mat::zeros(randomCarrier.size(), CV_32F)}; 
+  cv::Mat complexC; 
+  cv::merge(cPlanes, 2, complexC); 
+
+  cv::dft(complexM, complexM); 
+  cv::dft(complexC, complexC); 
+
+  cv::Mat convSpectrum; 
+  cv::mulSpectrums(complexM, complexC, convSpectrum, 0); 
+
+  cv::Mat spatialWatermark; 
+  cv::idft(convSpectrum, spatialWatermark, cv::DFT_SCALE | cv::DFT_REAL_OUTPUT); 
+
+  cv::Scalar mean, stddev;
+  cv::meanStdDev(spatialWatermark, mean, stddev);
+  if (stddev[0] > 1e-6) {
+    spatialWatermark = (spatialWatermark - mean[0]) / stddev[0];
+  }
+
+  cv::Mat scaledWatermark = alpha * spatialWatermark; 
+
+  std::vector<cv::Mat> bgrChannels(3); 
+  cv::split(image, bgrChannels); 
+  std::vector<cv::Mat> watermarkedChannels(3); 
+
+  for (int a = 0; a < 3; a++) { 
+    cv::Mat floatChannel;
+    bgrChannels[a].convertTo(floatChannel, CV_32F); 
+    cv::Mat watermarkedFloat = floatChannel + scaledWatermark; 
+    watermarkedFloat.convertTo(watermarkedChannels[a], CV_8U); 
+  } 
+
+  cv::Mat output = image.clone(); 
+  cv::merge(watermarkedChannels, output); 
+  return output; 
+}
+
+cv::Mat dataExtraction(const cv::Mat& watermarkedImage, const cv::Size iconSize) {  
+  cv::Mat workingImage = watermarkedImage.clone();
+  std::vector<cv::Mat> bgrChannels(3); 
+  cv::split(workingImage, bgrChannels); 
+
+  cv::Mat grayImage= cv::Mat::zeros(workingImage.size(), CV_32F); 
+  for (int i = 0; i < 3; i++) { 
+    cv::Mat floatChannel;
+    bgrChannels[i].convertTo(floatChannel, CV_32F); 
+    grayImage += floatChannel; 
+  } 
+  grayImage /= 3.0f; 
+
+  cv::RNG rng(42); 
+  cv::Mat randomCarrier(workingImage.size(), CV_32F);
+  rng.fill(randomCarrier, cv::RNG::UNIFORM, -CV_PI, CV_PI); 
+
+  cv::Mat imgPlanes[] = {grayImage, cv::Mat::zeros(grayImage.size(), CV_32F)}; 
+  cv::Mat complexImg; 
+  cv::merge(imgPlanes, 2, complexImg); 
+
+  cv::Mat cPlanes[] = {randomCarrier, cv::Mat::zeros(randomCarrier.size(), CV_32F)}; 
+  cv::Mat complexC;
+  cv::merge(cPlanes, 2, complexC); 
+
+  cv::dft(complexImg, complexImg); 
+  cv::dft(complexC, complexC); 
+
+  cv::Mat corrSpectrum; 
+  cv::mulSpectrums(complexImg, complexC, corrSpectrum, 0, true); 
+
+  cv::Mat recoveredTiled; 
+  cv::idft(corrSpectrum, recoveredTiled, cv::DFT_SCALE | cv::DFT_REAL_OUTPUT); 
+
+  cv::Mat accumulatedIcon = cv::Mat::zeros(iconSize, CV_32F); 
+  cv::Mat weightMap = cv::Mat::zeros(iconSize, CV_32F); 
+
+  for (int y = 0; y < recoveredTiled.rows; y += iconSize.height) { 
+    for (int x = 0; x < recoveredTiled.cols; x += iconSize.width) { 
+      int copyWidth = std::min(iconSize.width, recoveredTiled.cols - x); 
+      int copyHeight = std::min(iconSize.height, recoveredTiled.rows - y); 
+
+      cv::Rect srcRoi(x, y, copyWidth, copyHeight); 
+      cv::Rect dstRoi(0, 0, copyWidth, copyHeight); 
+
+      accumulatedIcon(dstRoi) += recoveredTiled(srcRoi); 
+      weightMap(dstRoi) += 1.0f; 
+    } 
+  } 
+
+  cv::divide(accumulatedIcon, weightMap, accumulatedIcon); 
+  cv::Mat output; 
+  cv::normalize(accumulatedIcon, output, 0, 255, cv::NORM_MINMAX, CV_8U); 
+  return(output); 
 }
 
 }  // namespace photo_booth

@@ -62,4 +62,8 @@ cv::Mat harrisCorner(const cv::Mat& image, const double threshRatio);
 //fast corner
 cv::Mat FASTCorner(const cv::Mat& image, const int threshold);
 
+//data embedding
+cv::Mat dataEmbedding(const cv::Mat& image, const cv::Mat& watermarkIcon, const double alpha);
+cv::Mat dataExtraction(const cv::Mat& watermarkedImage, const cv::Size iconSize);
+
 }  // namespace photo_booth
